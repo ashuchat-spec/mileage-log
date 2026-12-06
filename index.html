@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f6f5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Mileage">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>Mileage Log</title>
+<style>
+:root{--g:#1f6f5c;--gl:#e4f1ec;--b:#1d5fa8;--bl:#e3eefa;--p:#8a5a14;--pl:#f8eedd;--ink:#1c2430;--mut:#667085;--bg:#f6f7f9;--card:#fff;--line:#e3e6ea;--red:#b42318}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);padding-bottom:calc(76px + env(safe-area-inset-bottom))}
+header{position:sticky;top:0;z-index:5;background:var(--g);color:#fff;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
+header h1{margin:0;font-size:19px}
+header .sub{font-size:13px;opacity:.85}
+main{padding:12px;max-width:720px;margin:0 auto}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);z-index:5}
+nav button{flex:1;border:0;background:none;padding:10px 0 12px;font-size:13px;color:var(--mut)}
+nav button.on{color:var(--g);font-weight:600}
+nav .ic{display:block;font-size:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin:0 0 10px}
+.day{font-weight:600;color:var(--mut);margin:14px 4px 6px;font-size:14px;text-transform:uppercase;letter-spacing:.03em}
+.row{display:flex;gap:8px;align-items:center}
+.sp{flex:1}
+.route{font-weight:600}
+.meta{color:var(--mut);font-size:14px}
+.km{font-weight:700;font-size:18px;white-space:nowrap}
+.bp{display:flex;gap:8px;margin-top:10px}
+.bp button{flex:1;font-size:20px;font-weight:700;padding:12px 0;border-radius:12px;border:2px solid var(--line);background:#fff;color:var(--mut)}
+.bp button.B.on{background:var(--b);border-color:var(--b);color:#fff}
+.bp button.P.on{background:var(--p);border-color:var(--p);color:#fff}
+.bp button.mic{flex:0 0 58px;font-size:22px}
+.bp button.mic.rec{background:var(--red);border-color:var(--red);color:#fff}
+input,select,textarea{font:inherit;width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink)}
+label{display:block;font-size:13px;color:var(--mut);margin:8px 0 3px}
+.btn{display:inline-block;border:0;border-radius:10px;padding:10px 14px;font:inherit;font-weight:600;background:var(--g);color:#fff;text-decoration:none;text-align:center}
+.btn.sec{background:var(--gl);color:var(--g)}
+.btn.warn{background:#fde8e6;color:var(--red)}
+.btn.sm{padding:6px 10px;font-size:14px}
+.btn.full{width:100%;margin-top:8px}
+.tag{display:inline-block;font-size:12px;font-weight:700;padding:2px 7px;border-radius:6px}
+.tag.B{background:var(--bl);color:var(--b)}.tag.P{background:var(--pl);color:var(--p)}.tag.U{background:#eee;color:var(--mut)}
+.links{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.linkbtn{border:0;background:none;color:var(--g);font:inherit;font-size:14px;padding:4px 2px;text-decoration:underline}
+.notes audio{width:100%;height:36px;margin-top:6px}
+.empty{text-align:center;color:var(--mut);padding:28px 10px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.stat b{display:block;font-size:22px}
+.stat span{font-size:13px;color:var(--mut)}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:5px 4px;text-align:left;vertical-align:top}
+td.n,th.n{text-align:right}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(90px + env(safe-area-inset-bottom));background:#222;color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:20;max-width:90%}
+.hint{font-size:14px;color:var(--mut)}
+.live{background:var(--gl);border-color:var(--g)}
+h2{font-size:17px;margin:4px 0 8px}
+.hidden{display:none!important}
+#printArea{display:none}
+@media print{
+  body{background:#fff;padding:0}
+  header,nav,main,.toast{display:none!important}
+  #printArea{display:block;padding:10px;font-size:11px}
+  #printArea table{font-size:10px}
+}
+</style>
+</head>
+<body>
+<header><h1>Mileage Log</h1><div class="sub" id="hdrSub">Your trips stay on this phone</div></header>
+<main>
+  <section id="v-review"></section>
+  <section id="v-trips" class="hidden"></section>
+  <section id="v-report" class="hidden"></section>
+  <section id="v-settings" class="hidden"></section>
+</main>
+<nav>
+  <button data-v="review" class="on"><span class="ic">✓</span>Review</button>
+  <button data-v="trips"><span class="ic">≡</span>Trips</button>
+  <button data-v="report"><span class="ic">$</span>Report</button>
+  <button data-v="settings"><span class="ic">⚙</span>Setup</button>
+</nav>
+<div id="printArea"></div>
+<input type="file" id="fileLog" accept=".geojson,.json,.txt,.csv,application/json,application/geo+json,text/plain" multiple class="hidden">
+<input type="file" id="fileBackup" accept=".json,application/json" class="hidden">
+
+<script>
+'use strict';
+/* ---------- storage (IndexedDB, on this device only) ---------- */
+const DB_NAME = 'mileage', DB_VER = 1;
+let db;
+function openDB(){
+  return new Promise((res, rej) => {
+    const r = indexedDB.open(DB_NAME, DB_VER);
+    r.onupgradeneeded = () => {
+      const d = r.result;
+      d.createObjectStore('events', {keyPath:'id'});
+      d.createObjectStore('trips', {keyPath:'id'});
+      d.createObjectStore('notes', {keyPath:'id'});
+      d.createObjectStore('places', {keyPath:'id'});
+      d.createObjectStore('kv', {keyPath:'k'});
+    };
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+}
+function tx(store, mode, fn){
+  return new Promise((res, rej) => {
+    const t = db.transaction(store, mode); const s = t.objectStore(store);
+    const out = fn(s); t.oncomplete = () => res(out && out.result !== undefined ? out.result : out); t.onerror = () => rej(t.error);
+  });
+}
+const all = s => tx(s, 'readonly', st => st.getAll());
+const put = (s, v) => tx(s, 'readwrite', st => { st.put(v); });
+const del = (s, k) => tx(s, 'readwrite', st => { st.delete(k); });
+const clear = s => tx(s, 'readwrite', st => { st.clear(); });
+async function getKV(k, d){ const r = await tx('kv','readonly', st => st.get(k)); return (r && r.v !== undefined) ? r.v : d; }
+const setKV = (k, v) => put('kv', {k, v});
+
+/* ---------- settings ---------- */
+const DEFAULTS = {roadFactor:1.25, rate1:0.73, rate2:0.67, rateThreshold:5000, placeRadius:250, minKm:0.3, useRoadLookup:false, lookupNames:true, odometer:{}};
+let S = {...DEFAULTS};
+async function loadSettings(){ S = {...DEFAULTS, ...(await getKV('settings', {}))}; }
+const saveSettings = () => setKV('settings', S);
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+function toast(msg, ms=2600){ document.querySelectorAll('.toast').forEach(x => x.remove()); const t = document.createElement('div'); t.className='toast'; t.textContent=msg; document.body.appendChild(t); setTimeout(() => t.remove(), ms); }
+function haversineKm(a, b){
+  const R = 6371, toR = x => x*Math.PI/180;
+  const dLat = toR(b.lat-a.lat), dLon = toR(b.lon-a.lon);
+  const h = Math.sin(dLat/2)**2 + Math.cos(toR(a.lat))*Math.cos(toR(b.lat))*Math.sin(dLon/2)**2;
+  return 2*R*Math.asin(Math.sqrt(h));
+}
+const fmtKm = k => (k == null || isNaN(k)) ? '–' : (Math.round(k*10)/10).toLocaleString(undefined,{minimumFractionDigits:1, maximumFractionDigits:1});
+const dayKey = d => { const x = new Date(d); return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0'); };
+const fmtTime = d => new Date(d).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+const fmtDay = d => new Date(d).toLocaleDateString([], {weekday:'short', month:'short', day:'numeric', year:'numeric'});
+const money = n => n.toLocaleString(undefined, {style:'currency', currency:'CAD'});
+
+/* parse a date in many forms: ISO 8601, epoch seconds/ms, or "Dec 6, 2026 at 8:01 AM" (Shortcuts default) */
+function parseWhen(s){
+  s = String(s).trim();
+  if (/^\d{10}$/.test(s)) return new Date(+s*1000);
+  if (/^\d{13}$/.test(s)) return new Date(+s);
+  let d = new Date(s); if (!isNaN(d)) return d;
+  d = new Date(s.replace(/\s+at\s+/i, ' ').replace(/ /g,' ')); if (!isNaN(d)) return d;
+  return null;
+}
+const parseNum = s => { const n = parseFloat(String(s).trim().replace(',', '.')); return isNaN(n) ? null : n; };
+
+/* ---------- places (named spots, matched on-device) ---------- */
+let PLACES = [];
+function placeFor(pt){
+  if (!pt || pt.lat == null) return null;
+  let best = null, bd = Infinity;
+  for (const p of PLACES){ const d = haversineKm(pt, p)*1000; if (d < bd){ bd = d; best = p; } }
+  return (best && bd <= (best.radius || S.placeRadius)) ? best : null;
+}
+function placeName(pt, fallback){
+  const p = placeFor(pt); if (p) return p.name;
+  if (fallback) return fallback;
+  if (!pt || pt.lat == null) return 'Unknown';
+  return pt.lat.toFixed(4)+', '+pt.lon.toFixed(4);
+}
+
+/* ---------- importing the Shortcuts log ---------- */
+/* Each line: type,when,lat,lon   (type = start|end; separators , ; | or tab) */
+function parseLog(text){
+  const evs = []; let bad = 0;
+  for (const raw of text.split(/\r?\n/)){
+    const line = raw.trim(); if (!line || line.startsWith('#')) continue;
+    let parts = line.split(/\s*[|;\t]\s*/);
+    if (parts.length < 4){
+      // comma separated: date text can itself contain commas, so take type first and lat/lon from the end
+      const c = line.split(',');
+      if (c.length >= 4) parts = [c[0], c.slice(1, c.length-2).join(','), c[c.length-2], c[c.length-1]];
+    }
+    const type = (parts[0]||'').trim().toLowerCase();
+    const t = parseWhen(parts[1]||''); const lat = parseNum(parts[2]); const lon = parseNum(parts[3]);
+    if (!['start','end'].includes(type) || !t){ bad++; continue; }
+    evs.push({id: type+'@'+t.toISOString(), type, t: t.toISOString(), lat, lon, used:false, src:'shortcut'});
+  }
+  return {evs, bad};
+}
+async function importEvents(evs){
+  const existing = new Set((await all('events')).map(e => e.id));
+  let added = 0;
+  for (const e of evs){ if (!existing.has(e.id)){ await put('events', e); added++; } }
+  const made = await pairEvents();
+  return {added, made};
+}
+/* Turn start/end events into trips. A start that never gets an end is kept open (trip in progress). */
+async function pairEvents(){
+  const evs = (await all('events')).filter(e => !e.used).sort((a,b) => a.t.localeCompare(b.t));
+  let open = null, made = 0;
+  for (const e of evs){
+    if (e.type === 'start'){
+      if (open){ open.used = true; await put('events', open); } // superseded start without an end
+      open = e;
+    } else {
+      if (open){
+        await makeTrip(open, e); made++;
+        open.used = true; e.used = true; await put('events', open); await put('events', e); open = null;
+      } else { e.used = true; await put('events', e); } // end without a start
+    }
+  }
+  return made;
+}
+async function makeTrip(s, e){
+  const a = {t:s.t, lat:s.lat, lon:s.lon}, b = {t:e.t, lat:e.lat, lon:e.lon};
+  let km = null, kmSource = 'estimate';
+  if (a.lat != null && b.lat != null) km = haversineKm(a, b) * S.roadFactor;
+  const trip = {id: 'T'+s.t, start:a, end:b, km, kmSource, cls:null, purpose:'', fromName:'', toName:'', created:new Date().toISOString()};
+  const dp = placeFor(b);
+  if (dp && dp.defaultCls) trip.suggest = dp.defaultCls;
+  if (dp && dp.lastPurpose) trip.purposeSuggest = dp.lastPurpose;
+  if (km != null && km < S.minKm) trip.tiny = true;
+  await put('trips', trip);
+  if (S.useRoadLookup) roadKm(trip, true).catch(()=>{});
+  return trip;
+}
+/* Optional: ask the free OSRM routing server for road distance. Sends only the two coordinates. */
+async function roadKm(trip, quiet){
+  const {start:a, end:b} = trip;
+  if (a.lat == null || b.lat == null) throw new Error('no coordinates');
+  const url = `https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`;
+  const r = await fetch(url, {referrerPolicy:'no-referrer', credentials:'omit'});
+  const j = await r.json();
+  if (!j.routes || !j.routes[0]) throw new Error('no route');
+  trip.km = j.routes[0].distance/1000; trip.kmSource = 'road route';
+  await put('trips', trip);
+  if (!quiet) { toast('Road distance: '+fmtKm(trip.km)+' km'); render(); }
+}
+
+/* ---------- Overland GPS trips (GeoJSON files saved to iCloud Drive) ---------- */
+const NON_DRIVE = /walk|run|bicycl|cycl|bike|hike|foot|train|flight|plane|ferry|boat/i;
+function featurePoint(f){
+  const p = f.properties || {}, c = f.geometry && f.geometry.coordinates;
+  if (!c || !p.timestamp) return null;
+  const t = parseWhen(p.timestamp); if (!t) return null;
+  return {t:t.toISOString(), ms:+t, lat:c[1], lon:c[0], acc:p.horizontal_accuracy, spd:p.speed, trip:p.trip_id || null, mode:p.trip_mode || null};
+}
+function trackKm(pts){
+  // sum distance between good fixes; ignore poor accuracy and impossible jumps (GPS glitches)
+  const good = pts.filter(p => p.acc == null || p.acc <= 65);
+  let km = 0, prev = null;
+  for (const p of good){
+    if (prev){
+      const d = haversineKm(prev, p), h = Math.max((p.ms - prev.ms)/3600000, 1/3600);
+      if (d/h > 220) continue; // faster than 220 km/h: a glitch, skip this point
+      km += d;
+    }
+    prev = p;
+  }
+  return km;
+}
+function splitByGap(pts, gapMin=8){
+  const out = []; let cur = [];
+  for (const p of pts){
+    if (cur.length && p.ms - cur[cur.length-1].ms > gapMin*60000){ out.push(cur); cur = []; }
+    cur.push(p);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+async function importOverland(json){
+  const feats = json.type === 'FeatureCollection' ? (json.features || []) : (json.locations || []);
+  const isRec = f => f.properties && f.properties.type === 'trip';
+  const recs = feats.filter(isRec);
+  const pts = feats.filter(f => !isRec(f)).map(featurePoint).filter(Boolean).sort((a,b) => a.ms - b.ms);
+  // group points by Overland's trip_id when present, otherwise split wherever the phone sat still for a while
+  const groups = new Map();
+  for (const p of pts.filter(p => p.trip)){ if (!groups.has(p.trip)) groups.set(p.trip, []); groups.get(p.trip).push(p); }
+  splitByGap(pts.filter(p => !p.trip)).forEach((g, i) => groups.set('gap'+i, g));
+  const existing = new Map(TRIPS.map(t => [t.id, t]));
+  let made = 0, dup = 0, skipped = 0;
+  for (const g of groups.values()){
+    if (g.length < 2){ skipped++; continue; }
+    const first = g[0], last = g[g.length-1];
+    const rec = recs.find(r => { const st = parseWhen(r.properties.start); return st && Math.abs(+st - first.ms) < 180000; });
+    const mode = (rec && rec.properties.mode) || first.mode || '';
+    if (NON_DRIVE.test(mode)){ skipped++; continue; }
+    let km = trackKm(g);
+    if (rec && rec.properties.distance > 0) km = rec.properties.distance/1000; // the phone's own trip distance
+    const maxSpd = Math.max(0, ...g.map(p => p.spd > 0 ? p.spd : 0)) * 3.6;
+    if (km < S.minKm || (!rec && maxSpd > 0 && maxSpd < 20)){ skipped++; continue; } // too short, or never reached driving speed
+    const id = 'G' + first.t;
+    if (existing.has(id)){ dup++; continue; }
+    // a GPS trip replaces an unreviewed estimated trip for the same drive
+    for (const t of TRIPS) if (!t.cls && t.kmSource !== 'GPS track' && t.start.t <= last.t && t.end.t >= first.t){ await del('trips', t.id); existing.delete(t.id); }
+    const trip = {id, start:{t:first.t, lat:first.lat, lon:first.lon}, end:{t:last.t, lat:last.lat, lon:last.lon},
+      km, kmSource:'GPS track', points:g.length, cls:null, purpose:'', fromName:'', toName:'', created:new Date().toISOString()};
+    const dp = placeFor(trip.end);
+    if (dp && dp.defaultCls) trip.suggest = dp.defaultCls;
+    if (dp && dp.lastPurpose) trip.purposeSuggest = dp.lastPurpose;
+    await put('trips', trip); existing.set(id, trip); made++;
+  }
+  return {made, dup, skipped};
+}
+
+/* ---------- optional address / business-name lookup (OpenStreetMap Nominatim) ---------- */
+let lookingUp = false;
+async function lookupNames(){
+  if (!S.lookupNames || lookingUp || !navigator.onLine) return;
+  lookingUp = true;
+  try {
+    const cache = await getKV('geocache', {});
+    const trips = (await all('trips')).filter(t => t.cls !== 'P');
+    let changed = false;
+    outer: for (const t of trips){
+      let touched = false;
+      for (const k of ['start','end']){
+        const pt = t[k];
+        if (pt.lat == null || pt.auto || placeFor(pt)) continue;
+        const key = pt.lat.toFixed(4)+','+pt.lon.toFixed(4);
+        if (!(key in cache)){
+          try {
+            const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${pt.lat}&lon=${pt.lon}`, {credentials:'omit', referrerPolicy:'origin'});
+            const j = await r.json(); const a = j.address || {};
+            const street = [a.house_number, a.road].filter(Boolean).join(' ');
+            const town = a.city || a.town || a.village || a.municipality || '';
+            cache[key] = [j.name, street, town].filter((v,i,arr) => v && arr.indexOf(v) === i).join(', ');
+          } catch(e){ break outer; }
+          await new Promise(r => setTimeout(r, 1100)); // OpenStreetMap's rule: at most one request per second
+        }
+        if (cache[key]){ pt.auto = cache[key]; touched = changed = true; }
+      }
+      if (touched) await put('trips', t);
+    }
+    await setKV('geocache', cache);
+    if (changed) render();
+  } finally { lookingUp = false; }
+}
+
+/* ---------- live capture inside the app (backup to the automation) ---------- */
+function getPos(){
+  return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
+    p => res({lat:p.coords.latitude, lon:p.coords.longitude}), rej, {enableHighAccuracy:true, timeout:20000, maximumAge:30000}));
+}
+async function liveEvent(type){
+  let pos = {lat:null, lon:null};
+  try { pos = await getPos(); } catch(e){ toast('Could not get location, saved time only'); }
+  const t = new Date().toISOString();
+  await importEvents([{id:type+'@'+t, type, t, lat:pos.lat, lon:pos.lon, used:false, src:'app'}]);
+  toast(type === 'start' ? 'Trip started' : 'Trip ended');
+  render();
+}
+
+/* ---------- voice notes ---------- */
+let rec = null, recChunks = [], recTrip = null;
+async function toggleRec(tripId){
+  if (rec && rec.state === 'recording'){ rec.stop(); return; }
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({audio:true}); }
+  catch(e){ toast('Microphone not allowed. Check Settings > Safari > Microphone.'); return; }
+  const mime = ['audio/mp4','audio/webm;codecs=opus','audio/webm'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || '';
+  rec = new MediaRecorder(stream, mime ? {mimeType:mime} : undefined);
+  recChunks = []; recTrip = tripId;
+  rec.ondataavailable = e => e.data.size && recChunks.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    const blob = new Blob(recChunks, {type: rec.mimeType || 'audio/mp4'});
+    await put('notes', {id:uid(), tripId:recTrip, blob, mime:blob.type, created:new Date().toISOString()});
+    rec = null; toast('Voice note saved'); render();
+  };
+  rec.start(); render();
+}
+
+/* ---------- state + rendering ---------- */
+const keepOnReview = new Set(); // trips classified in this sitting stay visible so you can add a purpose or note
+let TRIPS = [], NOTES = [], VIEW = 'review', tripFilter = {month:'', cls:''};
+async function reload(){
+  [TRIPS, NOTES, PLACES] = await Promise.all([all('trips'), all('notes'), all('places')]);
+  TRIPS.sort((a,b) => b.start.t.localeCompare(a.start.t));
+}
+const notesFor = id => NOTES.filter(n => n.tripId === id);
+const audioURLs = new Map();
+function noteURL(n){ if (!audioURLs.has(n.id)) audioURLs.set(n.id, URL.createObjectURL(n.blob)); return audioURLs.get(n.id); }
+const fromLabel = t => t.fromName || placeName(t.start, t.start.auto);
+const toLabel = t => t.toName || placeName(t.end, t.end.auto);
+
+function tripCard(t, opts={}){
+  const n = notesFor(t.id);
+  const recording = rec && rec.state === 'recording' && recTrip === t.id;
+  const sug = !t.cls && t.suggest ? `<div class="meta">Suggested: <span class="tag ${t.suggest}">${t.suggest}</span> (usual for this destination)</div>` : '';
+  return `<div class="card" data-id="${esc(t.id)}">
+    <div class="row"><div class="sp">
+      <div class="route">${esc(fromLabel(t))} → ${esc(toLabel(t))}</div>
+      <div class="meta">${opts.showDay ? esc(fmtDay(t.start.t))+' · ' : ''}${esc(fmtTime(t.start.t))}–${esc(fmtTime(t.end.t))} · ${esc(t.kmSource)}${t.tiny ? ' · very short, maybe not a drive' : ''}</div>
+    </div><div class="km">${fmtKm(t.km)} km</div></div>
+    ${sug}
+    <div class="bp">
+      <button class="B ${t.cls==='B'?'on':''}" data-act="cls" data-v="B">B</button>
+      <button class="P ${t.cls==='P'?'on':''}" data-act="cls" data-v="P">P</button>
+      <button class="mic ${recording?'rec':''}" data-act="rec" title="Record a voice note">${recording ? '■' : '🎙'}</button>
+    </div>
+    ${t.cls==='B' ? `<label>Business purpose (CRA needs this)</label><input data-act="purpose" value="${esc(t.purpose)}" placeholder="${esc(t.purposeSuggest || 'e.g. Meeting with client, site visit')}">` : ''}
+    <div class="notes">${n.map(x => `<div class="row"><audio controls preload="none" src="${noteURL(x)}"></audio><button class="linkbtn" data-act="delnote" data-note="${x.id}">✕</button></div>`).join('')}</div>
+    <div class="links">
+      <button class="linkbtn" data-act="edit">Edit</button>
+      ${PLACES.length || t.start.lat != null ? `<button class="linkbtn" data-act="name">Name places</button>` : ''}
+      ${t.start.lat != null && t.end.lat != null && t.kmSource !== 'GPS track' ? `<button class="linkbtn" data-act="road">Road km</button>` : ''}
+      <button class="linkbtn" data-act="del">Delete</button>
+    </div>
+    <div class="editbox"></div>
+  </div>`;
+}
+
+function renderReview(){
+  const todo = TRIPS.filter(t => !t.cls || keepOnReview.has(t.id));
+  const left = TRIPS.filter(t => !t.cls).length;
+  let h = `<div class="card">
+    <div class="row"><div class="sp"><b>${left ? left+' trip'+(left>1?'s':'')+' to review' : 'All caught up'}</b>
+    <div class="hint">Tap B (business) or P (personal). 🎙 adds a voice note.</div></div></div>
+    <button class="btn full" id="btnImport">Import drives</button>
+    <div class="row" style="margin-top:8px"><button class="btn sec sp" id="btnStart">Start trip now</button><button class="btn sec sp" id="btnEnd">End trip now</button></div>
+  </div>`;
+  if (!todo.length){
+    h += `<div class="empty">${TRIPS.length ? 'Nothing waiting. Reviewed trips are under Trips.' : 'No trips yet. Set up Overland and the car automation (see the setup guide), then import your drives here each week.'}</div>`;
+  } else {
+    let last = '';
+    for (const t of [...todo].sort((a,b) => a.start.t.localeCompare(b.start.t))){
+      const k = dayKey(t.start.t);
+      if (k !== last){ h += `<div class="day">${esc(fmtDay(t.start.t))}</div>`; last = k; }
+      h += tripCard(t);
+    }
+    if (left) h += `<button class="btn sec full" id="btnAllP">Mark all remaining as Personal</button>`;
+  }
+  $('#v-review').innerHTML = h;
+  $('#btnImport').onclick = () => $('#fileLog').click();
+  $('#btnStart').onclick = () => liveEvent('start');
+  $('#btnEnd').onclick = () => liveEvent('end');
+  const ap = $('#btnAllP'); if (ap) ap.onclick = async () => { if (!confirm('Mark every unreviewed trip as Personal?')) return; for (const t of todo.filter(x => !x.cls)){ t.cls='P'; keepOnReview.add(t.id); await put('trips', t);} render(); };
+}
+
+function renderTrips(){
+  const months = [...new Set(TRIPS.map(t => t.start.t.slice(0,7)))].sort().reverse();
+  const list = TRIPS.filter(t => (!tripFilter.month || t.start.t.startsWith(tripFilter.month)) && (!tripFilter.cls || (t.cls||'U') === tripFilter.cls));
+  let h = `<div class="card"><div class="row">
+    <select id="fMonth" class="sp"><option value="">All months</option>${months.map(m => `<option ${m===tripFilter.month?'selected':''}>${m}</option>`).join('')}</select>
+    <select id="fCls" class="sp"><option value="">All</option><option value="B" ${tripFilter.cls==='B'?'selected':''}>Business</option><option value="P" ${tripFilter.cls==='P'?'selected':''}>Personal</option><option value="U" ${tripFilter.cls==='U'?'selected':''}>Not reviewed</option></select>
+    </div><button class="btn sec full" id="btnAdd">Add a trip by hand</button><div id="addBox"></div></div>`;
+  h += list.length ? list.map(t => tripCard(t, {showDay:true})).join('') : `<div class="empty">No trips match.</div>`;
+  $('#v-trips').innerHTML = h;
+  $('#fMonth').onchange = e => { tripFilter.month = e.target.value; render(); };
+  $('#fCls').onchange = e => { tripFilter.cls = e.target.value; render(); };
+  $('#btnAdd').onclick = () => {
+    const now = new Date(); const local = new Date(now - now.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    $('#addBox').innerHTML = `<label>Date and start time</label><input type="datetime-local" id="aT" value="${local}">
+      <label>From</label><input id="aF" list="plist"><label>To</label><input id="aTo" list="plist">
+      <datalist id="plist">${PLACES.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
+      <label>Kilometres</label><input id="aK" type="number" inputmode="decimal" step="0.1">
+      <label>Business purpose (leave blank if personal)</label><input id="aP">
+      <div class="row" style="margin-top:8px"><button class="btn sp" id="aB">Save as B</button><button class="btn sec sp" id="aPer">Save as P</button></div>`;
+    const save = async cls => {
+      const t = new Date($('#aT').value); const km = parseNum($('#aK').value);
+      if (isNaN(t) || km == null){ toast('Enter a date and kilometres'); return; }
+      await put('trips', {id:'M'+uid(), start:{t:t.toISOString(), lat:null, lon:null}, end:{t:t.toISOString(), lat:null, lon:null}, km, kmSource:'manual', cls, purpose:$('#aP').value.trim(), fromName:$('#aF').value.trim(), toName:$('#aTo').value.trim()});
+      toast('Trip added'); await reload(); render();
+    };
+    $('#aB').onclick = () => save('B'); $('#aPer').onclick = () => save('P');
+  };
+}
+
+function yearTrips(y){ return TRIPS.filter(t => t.start.t.startsWith(String(y))); }
+function reportData(y){
+  const ts = yearTrips(y).sort((a,b) => a.start.t.localeCompare(b.start.t));
+  const sum = c => ts.filter(t => t.cls === c).reduce((s,t) => s + (t.km||0), 0);
+  const B = sum('B'), P = sum('P'), U = ts.filter(t => !t.cls).reduce((s,t) => s+(t.km||0), 0);
+  const odo = S.odometer[y] || {};
+  const odoTotal = (odo.start != null && odo.end != null) ? odo.end - odo.start : null;
+  const total = odoTotal ?? (B+P+U);
+  const pct = total ? B/total*100 : 0;
+  const allowance = Math.min(B, S.rateThreshold)*S.rate1 + Math.max(0, B - S.rateThreshold)*S.rate2;
+  return {ts, B, P, U, odo, odoTotal, total, pct, allowance, missingPurpose: ts.filter(t => t.cls==='B' && !t.purpose).length};
+}
+function renderReport(){
+  const years = [...new Set([new Date().getFullYear(), ...TRIPS.map(t => +t.start.t.slice(0,4))])].sort().reverse();
+  const y = +(window._repYear || years[0]);
+  const r = reportData(y); const odo = r.odo;
+  $('#v-report').innerHTML = `
+  <div class="card"><div class="row"><b class="sp">Tax year</b><select id="rYear" style="width:auto">${years.map(v => `<option ${v===y?'selected':''}>${v}</option>`).join('')}</select></div></div>
+  <div class="stats">
+    <div class="stat"><b>${fmtKm(r.B)}</b><span>Business km</span></div>
+    <div class="stat"><b>${fmtKm(r.P)}</b><span>Personal km (logged)</span></div>
+    <div class="stat"><b>${r.pct.toFixed(1)}%</b><span>Business use ${r.odoTotal!=null?'(of odometer total)':'(of logged km)'}</span></div>
+    <div class="stat"><b>${money(r.allowance)}</b><span>Business km × CRA per‑km rates (reference)</span></div>
+  </div>
+  ${r.U ? `<div class="card hint">⚠ ${fmtKm(r.U)} km not reviewed yet.</div>` : ''}
+  ${r.missingPurpose ? `<div class="card hint">⚠ ${r.missingPurpose} business trip(s) have no purpose written. CRA expects one for each.</div>` : ''}
+  <div class="card"><h2>Odometer for ${y}</h2>
+    <div class="hint">CRA asks for the reading at the start and end of the year. Snap a photo of the dash on Jan 1 and Dec 31.</div>
+    <div class="row"><div class="sp"><label>Start of year</label><input id="oS" type="number" inputmode="numeric" value="${odo.start ?? ''}"></div>
+    <div class="sp"><label>End of year</label><input id="oE" type="number" inputmode="numeric" value="${odo.end ?? ''}"></div></div>
+    ${r.odoTotal!=null ? `<div class="hint" style="margin-top:6px">Total driven: ${fmtKm(r.odoTotal)} km</div>` : ''}
+  </div>
+  <div class="card"><h2>Export</h2>
+    <button class="btn full" id="bCsv">Download CSV (for accountant / spreadsheet)</button>
+    <button class="btn sec full" id="bPrint">Printable log (Save as PDF)</button>
+    <div class="hint" style="margin-top:8px">Self‑employed: you deduct actual car costs × business‑use %. The per‑km figure uses CRA's ${y} reasonable allowance rates (${S.rate1*100}¢ first ${S.rateThreshold.toLocaleString()} km, ${S.rate2*100}¢ after) and is for reference or employer reimbursement. Confirm with your accountant.</div>
+  </div>`;
+  $('#rYear').onchange = e => { window._repYear = e.target.value; render(); };
+  const saveOdo = async () => { S.odometer[y] = {start: parseNum($('#oS').value), end: parseNum($('#oE').value)}; await saveSettings(); render(); };
+  $('#oS').onchange = saveOdo; $('#oE').onchange = saveOdo;
+  $('#bCsv').onclick = () => downloadCSV(y);
+  $('#bPrint').onclick = () => printReport(y);
+}
+function csvCell(v){ v = String(v ?? ''); return /[",\n]/.test(v) ? '"'+v.replace(/"/g,'""')+'"' : v; }
+function downloadCSV(y){
+  const r = reportData(y);
+  const rows = [['Date','Start','End','From','To','Business/Personal','Purpose','Km','Km source','Voice notes']];
+  for (const t of r.ts) rows.push([dayKey(t.start.t), fmtTime(t.start.t), fmtTime(t.end.t), fromLabel(t), toLabel(t), t.cls==='B'?'Business':t.cls==='P'?'Personal':'Not reviewed', t.purpose, (t.km??0).toFixed(1), t.kmSource, notesFor(t.id).length]);
+  rows.push([]); rows.push(['Business km', r.B.toFixed(1)]); rows.push(['Personal km', r.P.toFixed(1)]);
+  rows.push(['Odometer start', r.odo.start ?? '']); rows.push(['Odometer end', r.odo.end ?? '']);
+  rows.push(['Business use %', r.pct.toFixed(1)]);
+  const blob = new Blob([rows.map(r => r.map(csvCell).join(',')).join('\n')], {type:'text/csv'});
+  saveBlob(blob, `mileage-log-${y}.csv`);
+}
+async function saveBlob(blob, name){
+  const file = new File([blob], name, {type: blob.type});
+  if (navigator.canShare && navigator.canShare({files:[file]})){
+    try { await navigator.share({files:[file], title:name}); return; } catch(e){ if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function printReport(y){
+  const r = reportData(y);
+  $('#printArea').innerHTML = `<h2>Vehicle logbook ${y}</h2>
+    <p>Odometer start: ${r.odo.start ?? '—'} · end: ${r.odo.end ?? '—'} · Business km: ${fmtKm(r.B)} · Personal km: ${fmtKm(r.P)} · Business use: ${r.pct.toFixed(1)}%</p>
+    <table><tr><th>Date</th><th>Time</th><th>From</th><th>To</th><th>B/P</th><th>Purpose</th><th class="n">Km</th></tr>
+    ${r.ts.map(t => `<tr><td>${dayKey(t.start.t)}</td><td>${esc(fmtTime(t.start.t))}–${esc(fmtTime(t.end.t))}</td><td>${esc(fromLabel(t))}</td><td>${esc(toLabel(t))}</td><td>${t.cls||'?'}</td><td>${esc(t.purpose)}</td><td class="n">${fmtKm(t.km)}</td></tr>`).join('')}
+    </table><p>Generated ${new Date().toLocaleString()}</p>`;
+  window.print();
+}
+
+function renderSettings(){
+  $('#v-settings').innerHTML = `
+  <div class="card"><h2>1. Weekly import</h2>
+    <div class="hint">Overland saves each drive to <b>iCloud Drive › Overland › Trips</b>. On the Review tab tap <b>Import drives</b>, open that folder, tap <b>Select</b>, choose the new files (or all of them) and tap <b>Open</b>. Files already imported are skipped. The older Shortcuts text log (mileage-log.txt) can be imported the same way.</div></div>
+  <div class="card"><h2>2. Named places</h2>
+    <div class="hint">Name spots like Home or Office so trips read "Home → Client". Matching happens on this phone; nothing is looked up online.</div>
+    ${PLACES.map(p => `<div class="row" style="margin-top:8px"><div class="sp"><b>${esc(p.name)}</b> <span class="meta">${p.defaultCls?`usually <span class="tag ${p.defaultCls}">${p.defaultCls}</span>`:''}</span></div>
+      <select data-place="${p.id}" class="pcls" style="width:auto"><option value="">no default</option><option value="B" ${p.defaultCls==='B'?'selected':''}>usually B</option><option value="P" ${p.defaultCls==='P'?'selected':''}>usually P</option></select>
+      <button class="linkbtn pdel" data-place="${p.id}">✕</button></div>`).join('') || '<div class="meta" style="margin-top:6px">None yet. Use "Name places" on any trip, or:</div>'}
+    <button class="btn sec full" id="bHere">Save where I am now as a place</button></div>
+  <div class="card"><h2>3. Distance and names</h2>
+    <label>Estimate = straight line × factor</label><input id="sFactor" type="number" step="0.05" value="${S.roadFactor}">
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="sRoad" style="width:auto" ${S.useRoadLookup?'checked':''}> Look up road distance automatically</label>
+    <div class="hint">Only used for trips without a GPS track. Off by default. When on, only the trip's two coordinates go to the free OpenStreetMap routing service (OSRM).</div>
+    <label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:12px"><input type="checkbox" id="sNames" style="width:auto" ${S.lookupNames?'checked':''}> Look up addresses / business names</label>
+    <div class="hint">For trip ends that aren't one of your named places, the app asks OpenStreetMap (Nominatim) what's at that spot. Only the coordinates are sent, with no account or ID. Turn off to keep every lookup on the phone.</div></div>
+  <div class="card"><h2>4. CRA rates (reference only)</h2>
+    <div class="row"><div class="sp"><label>First km rate $</label><input id="sR1" type="number" step="0.01" value="${S.rate1}"></div>
+    <div class="sp"><label>After that $</label><input id="sR2" type="number" step="0.01" value="${S.rate2}"></div>
+    <div class="sp"><label>Threshold km</label><input id="sRT" type="number" value="${S.rateThreshold}"></div></div></div>
+  <div class="card"><h2>5. Backup</h2>
+    <div class="hint">Everything lives only in this app on this phone. Save a backup to iCloud Drive or Files every week or two, and before changing phones.</div>
+    <button class="btn full" id="bBackup">Save backup (includes voice notes)</button>
+    <button class="btn sec full" id="bRestore">Restore from backup</button>
+    <button class="btn warn full" id="bWipe">Erase all data on this phone</button></div>
+  <div class="card hint">Trips: ${TRIPS.length} · Voice notes: ${NOTES.length} · Places: ${PLACES.length}. This app has no server, no analytics and no ads.</div>`;
+  document.querySelectorAll('.pcls').forEach(s => s.onchange = async () => { const p = PLACES.find(x => x.id === s.dataset.place); p.defaultCls = s.value || null; await put('places', p); });
+  document.querySelectorAll('.pdel').forEach(b => b.onclick = async () => { if (!confirm('Remove this place?')) return; await del('places', b.dataset.place); await reload(); render(); });
+  $('#bHere').onclick = async () => {
+    try { const pos = await getPos(); const name = prompt('Name for this place (e.g. Home, Office)'); if (!name) return;
+      await put('places', {id:uid(), name:name.trim(), lat:pos.lat, lon:pos.lon}); await reload(); render(); toast('Saved'); }
+    catch(e){ toast('Location not available'); }
+  };
+  const num = (id, key) => $(id).onchange = async e => { const v = parseNum(e.target.value); if (v != null){ S[key] = v; await saveSettings(); } };
+  num('#sFactor','roadFactor'); num('#sR1','rate1'); num('#sR2','rate2'); num('#sRT','rateThreshold');
+  $('#sRoad').onchange = async e => { S.useRoadLookup = e.target.checked; await saveSettings(); };
+  $('#sNames').onchange = async e => { S.lookupNames = e.target.checked; await saveSettings(); if (S.lookupNames) lookupNames(); };
+  $('#bBackup').onclick = backup;
+  $('#bRestore').onclick = () => $('#fileBackup').click();
+  $('#bWipe').onclick = async () => { if (!confirm('Erase every trip, note and place on this phone? Save a backup first.')) return; if (!confirm('Really erase everything?')) return;
+    for (const s of ['events','trips','notes','places','kv']) await clear(s); await loadSettings(); await reload(); render(); toast('Erased'); };
+}
+
+const blobToB64 = b => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(b); });
+async function backup(){
+  const notes = await Promise.all(NOTES.map(async n => ({...n, blob: await blobToB64(n.blob)})));
+  const data = {app:'mileage', v:1, saved:new Date().toISOString(), settings:S, events: await all('events'), trips: TRIPS, places: PLACES, notes};
+  saveBlob(new Blob([JSON.stringify(data)], {type:'application/json'}), `mileage-backup-${dayKey(new Date())}.json`);
+}
+async function restore(file){
+  const d = JSON.parse(await file.text());
+  if (d.app !== 'mileage'){ toast('That is not a mileage backup'); return; }
+  for (const e of d.events||[]) await put('events', e);
+  for (const t of d.trips||[]) await put('trips', t);
+  for (const p of d.places||[]) await put('places', p);
+  for (const n of d.notes||[]){ const blob = await (await fetch(n.blob)).blob(); await put('notes', {...n, blob}); }
+  if (d.settings){ S = {...DEFAULTS, ...d.settings}; await saveSettings(); }
+  await reload(); render(); toast('Restored '+(d.trips||[]).length+' trips');
+}
+
+/* ---------- trip card actions ---------- */
+document.addEventListener('click', async ev => {
+  const btn = ev.target.closest('[data-act]'); if (!btn || btn.tagName === 'INPUT') return;
+  const card = btn.closest('.card[data-id]'); if (!card) return;
+  const t = TRIPS.find(x => x.id === card.dataset.id); if (!t) return;
+  const act = btn.dataset.act;
+  if (act === 'cls'){
+    t.cls = t.cls === btn.dataset.v ? null : btn.dataset.v; keepOnReview.add(t.id);
+    if (t.cls === 'B' && !t.purpose && t.purposeSuggest) t.purpose = t.purposeSuggest;
+    await put('trips', t); render();
+    if (t.cls === 'B'){ const inp = document.querySelector(`.card[data-id="${CSS.escape(t.id)}"] input[data-act=purpose]`); if (inp && !inp.value) inp.focus(); }
+  } else if (act === 'rec') toggleRec(t.id);
+  else if (act === 'delnote'){ if (confirm('Delete this voice note?')){ await del('notes', btn.dataset.note); await reload(); render(); } }
+  else if (act === 'road'){ try { await roadKm(t); } catch(e){ toast('Road lookup failed (offline?)'); } }
+  else if (act === 'del'){ if (confirm('Delete this trip?')){ await del('trips', t.id); for (const n of notesFor(t.id)) await del('notes', n.id); await reload(); render(); } }
+  else if (act === 'name'){
+    const box = card.querySelector('.editbox');
+    box.innerHTML = ['start','end'].filter(k => t[k].lat != null && !placeFor(t[k])).map(k => `<label>Name the ${k==='start'?'starting':'ending'} spot</label><div class="row"><input class="sp" data-pk="${k}" placeholder="e.g. Home, Office, ABC Ltd"><button class="btn sm" data-save="${k}">Save</button></div>`).join('') || '<div class="hint">Both ends already have names. Manage them under Setup.</div>';
+    box.querySelectorAll('[data-save]').forEach(b => b.onclick = async () => {
+      const k = b.dataset.save, name = box.querySelector(`[data-pk=${k}]`).value.trim(); if (!name) return;
+      await put('places', {id:uid(), name, lat:t[k].lat, lon:t[k].lon, defaultCls: k==='end' ? t.cls : null});
+      await reload(); render(); toast('Saved "'+name+'". Future trips here will use it.');
+    });
+  } else if (act === 'edit'){
+    const box = card.querySelector('.editbox');
+    box.innerHTML = `<label>From</label><input data-e="fromName" value="${esc(fromLabel(t))}">
+      <label>To</label><input data-e="toName" value="${esc(toLabel(t))}">
+      <label>Kilometres</label><input data-e="km" type="number" inputmode="decimal" step="0.1" value="${t.km!=null?(Math.round(t.km*10)/10):''}">
+      <label>Purpose</label><input data-e="purpose" value="${esc(t.purpose)}">
+      <button class="btn full" data-esave>Save changes</button>`;
+    box.querySelector('[data-esave]').onclick = async () => {
+      const g = k => box.querySelector(`[data-e=${k}]`).value.trim();
+      t.fromName = g('fromName') === placeName(t.start, t.start.auto) ? '' : g('fromName');
+      t.toName = g('toName') === placeName(t.end, t.end.auto) ? '' : g('toName');
+      const km = parseNum(g('km')); if (km != null && km !== Math.round((t.km??-1)*10)/10){ t.km = km; t.kmSource = 'edited'; }
+      t.purpose = g('purpose'); await put('trips', t); render(); toast('Saved');
+    };
+  }
+});
+document.addEventListener('change', async ev => {
+  const inp = ev.target; if (inp.dataset.act !== 'purpose') return;
+  const t = TRIPS.find(x => x.id === inp.closest('.card').dataset.id); if (!t) return;
+  t.purpose = inp.value.trim(); await put('trips', t);
+  const p = placeFor(t.end); if (p && t.purpose){ p.lastPurpose = t.purpose; if (!p.defaultCls) p.defaultCls = 'B'; await put('places', p); }
+});
+
+$('#fileLog').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
+  let made = 0, bad = 0, skipped = 0, dup = 0;
+  for (const f of files){
+    const text = await f.text();
+    if (/^\s*\{/.test(text)){
+      try { const r = await importOverland(JSON.parse(text)); made += r.made; dup += r.dup; skipped += r.skipped; }
+      catch(err){ bad++; }
+    } else {
+      const r1 = parseLog(text); bad += r1.bad; const r2 = await importEvents(r1.evs); made += r2.made;
+    }
+  }
+  await reload(); render();
+  toast(`${made} new trip${made===1?'':'s'} imported` + (dup ? `, ${dup} already imported` : '') + (skipped ? `, ${skipped} non-driving or tiny skipped` : '') + (bad ? `, ${bad} unreadable` : ''), 4500);
+  lookupNames();
+};
+$('#fileBackup').onchange = async e => { const f = e.target.files[0]; e.target.value=''; if (f) try { await restore(f); } catch(err){ toast('Could not read that backup'); } };
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (b.dataset.v === 'review' && VIEW !== 'review') keepOnReview.clear(); VIEW = b.dataset.v; render(); window.scrollTo(0,0); });
+async function render(){
+  await reload();
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === VIEW));
+  for (const v of ['review','trips','report','settings']) $('#v-'+v).classList.toggle('hidden', v !== VIEW);
+  ({review:renderReview, trips:renderTrips, report:renderReport, settings:renderSettings})[VIEW]();
+  const open = (await all('events')).filter(e => !e.used && e.type === 'start').sort((a,b)=>b.t.localeCompare(a.t))[0];
+  $('#hdrSub').textContent = open ? 'Trip in progress since '+fmtTime(open.t) : 'Your trips stay on this phone';
+}
+
+(async () => {
+  db = await openDB(); await loadSettings();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
+  window._test = {parseLog, importEvents};
+  render();
+})();
+</script>
+</body>
+</html>

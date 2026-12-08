@@ -244,7 +244,7 @@ function featurePoint(f){
   const p = f.properties || {}, c = f.geometry && f.geometry.coordinates;
   if (!c || !p.timestamp) return null;
   const t = parseWhen(p.timestamp); if (!t) return null;
-  return {t:t.toISOString(), ms:+t, lat:c[1], lon:c[0], acc:p.horizontal_accuracy, spd:p.speed, trip:p.trip_id || null, mode:p.trip_mode || null};
+  return {t:t.toISOString(), ms:+t, lat:c[1], lon:c[0], acc:p.horizontal_accuracy, spd:p.speed, trip:p.trip_id || null, mode:p.trip_mode || null, motion:Array.isArray(p.motion) ? p.motion : []};
 }
 function trackKm(pts){
   // sum distance between good fixes; ignore poor accuracy and impossible jumps (GPS glitches)
@@ -260,13 +260,35 @@ function trackKm(pts){
   }
   return km;
 }
-function splitByGap(pts, gapMin=8){
-  const out = []; let cur = [];
-  for (const p of pts){
-    if (cur.length && p.ms - cur[cur.length-1].ms > gapMin*60000){ out.push(cur); cur = []; }
-    cur.push(p);
+/* Find drives in an all-day GPS log: runs of points moving at car speed, split where the car sat still for 5+ minutes.
+   Each drive is stretched back to where the car was parked and forward to where it stopped. */
+function findDrives(pts){
+  const good = pts.filter(p => p.acc == null || p.acc <= 100);
+  const v = good.map((p, i) => {
+    let s = p.spd != null && p.spd >= 0 ? p.spd : 0;
+    if (i){ const q = good[i-1], dt = (p.ms - q.ms)/1000; if (dt > 0 && dt < 600) s = Math.max(s, Math.min(haversineKm(q, p)*1000/dt, 70)); }
+    return s;
+  });
+  const isDriving = p => p.motion.some(m => /driv|automotive/i.test(m));
+  const moving = good.map((p, i) => v[i] >= 4 || isDriving(p)); // 4 m/s = 14 km/h
+  const drives = []; let cur = null, lastMove = -1;
+  good.forEach((p, i) => {
+    if (!moving[i]) return;
+    if (cur && p.ms - good[lastMove].ms <= 5*60000){ cur.end = i; }
+    else { if (cur) drives.push(cur); cur = {start:i, end:i}; }
+    lastMove = i;
+  });
+  if (cur) drives.push(cur);
+  const out = [];
+  for (const d of drives){
+    let s0 = d.start, e0 = d.end;
+    if (s0 > 0 && haversineKm(good[s0-1], good[s0]) < 2) s0--;                         // parked spot before
+    if (e0 < good.length-1 && haversineKm(good[e0], good[e0+1]) < 2 && good[e0+1].ms - good[e0].ms < 30*60000) e0++; // where it stopped
+    const seg = good.slice(s0, e0+1);
+    const top = Math.max(...v.slice(d.start, d.end+1));
+    const drove = seg.some(isDriving) || top >= 9; // 9 m/s = 32 km/h: rules out walks, runs and most bike rides
+    if (seg.length >= 2 && drove) out.push(seg);
   }
-  if (cur.length) out.push(cur);
   return out;
 }
 async function importOverland(json){
@@ -277,7 +299,7 @@ async function importOverland(json){
   // group points by Overland's trip_id when present, otherwise split wherever the phone sat still for a while
   const groups = new Map();
   for (const p of pts.filter(p => p.trip)){ if (!groups.has(p.trip)) groups.set(p.trip, []); groups.get(p.trip).push(p); }
-  splitByGap(pts.filter(p => !p.trip)).forEach((g, i) => groups.set('gap'+i, g));
+  findDrives(pts.filter(p => !p.trip)).forEach((g, i) => groups.set('drive'+i, g));
   const existing = new Map(TRIPS.map(t => [t.id, t]));
   let made = 0, dup = 0, skipped = 0;
   for (const g of groups.values()){
@@ -291,7 +313,8 @@ async function importOverland(json){
     const maxSpd = Math.max(0, ...g.map(p => p.spd > 0 ? p.spd : 0)) * 3.6;
     if (km < S.minKm || (!rec && maxSpd > 0 && maxSpd < 20)){ skipped++; continue; } // too short, or never reached driving speed
     const id = 'G' + first.t;
-    if (existing.has(id)){ dup++; continue; }
+    const old = existing.get(id);
+    if (old && (old.cls || old.end.t >= last.t)){ dup++; continue; } // already have it (a longer copy replaces an unreviewed partial one)
     // a GPS trip replaces an unreviewed estimated trip for the same drive
     for (const t of TRIPS) if (!t.cls && t.kmSource !== 'GPS track' && t.start.t <= last.t && t.end.t >= first.t){ await del('trips', t.id); existing.delete(t.id); }
     const trip = {id, start:{t:first.t, lat:first.lat, lon:first.lon}, end:{t:last.t, lat:last.lat, lon:last.lon},
@@ -311,7 +334,7 @@ async function lookupNames(){
   lookingUp = true;
   try {
     const cache = await getKV('geocache', {});
-    const trips = (await all('trips')).filter(t => t.cls !== 'P');
+    const trips = await all('trips');
     let changed = false;
     outer: for (const t of trips){
       let touched = false;
@@ -321,7 +344,8 @@ async function lookupNames(){
         const key = pt.lat.toFixed(4)+','+pt.lon.toFixed(4);
         if (!(key in cache)){
           try {
-            const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${pt.lat}&lon=${pt.lon}`, {credentials:'omit', referrerPolicy:'origin'});
+            const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=18&addressdetails=1&lat=${pt.lat.toFixed(5)}&lon=${pt.lon.toFixed(5)}`, {credentials:'omit', referrerPolicy:'origin'});
+            if (!r.ok) break outer; // rate-limited or down: try again next time
             const j = await r.json(); const a = j.address || {};
             const street = [a.house_number, a.road].filter(Boolean).join(' ');
             const town = a.city || a.town || a.village || a.municipality || '';
@@ -341,7 +365,7 @@ async function lookupNames(){
 /* ---------- live capture inside the app (backup to the automation) ---------- */
 function getPos(){
   return new Promise((res, rej) => navigator.geolocation.getCurrentPosition(
-    p => res({lat:p.coords.latitude, lon:p.coords.longitude}), rej, {enableHighAccuracy:true, timeout:20000, maximumAge:30000}));
+    p => res({lat:p.coords.latitude, lon:p.coords.longitude}), rej, {enableHighAccuracy:true, timeout:20000, maximumAge:5000}));
 }
 async function liveEvent(type){
   let pos = {lat:null, lon:null};
@@ -349,7 +373,7 @@ async function liveEvent(type){
   const t = new Date().toISOString();
   await importEvents([{id:type+'@'+t, type, t, lat:pos.lat, lon:pos.lon, used:false, src:'app'}]);
   toast(type === 'start' ? 'Trip started' : 'Trip ended');
-  render();
+  render(); lookupNames();
 }
 
 /* ---------- voice notes ---------- */
@@ -417,12 +441,12 @@ function renderReview(){
   const left = TRIPS.filter(t => !t.cls).length;
   let h = `<div class="card">
     <div class="row"><div class="sp"><b>${left ? left+' trip'+(left>1?'s':'')+' to review' : 'All caught up'}</b>
-    <div class="hint">Tap B (business) or P (personal). 🎙 adds a voice note.</div></div></div>
-    <button class="btn full" id="btnImport">Import drives</button>
-    <div class="row" style="margin-top:8px"><button class="btn sec sp" id="btnStart">Start trip now</button><button class="btn sec sp" id="btnEnd">End trip now</button></div>
+    <div class="hint">Overland records your drives automatically. Import them, then tap B (business) or P (personal) on each. 🎙 adds a voice note.</div></div></div>
+    <button class="btn full" id="btnImport">Import new drives</button>
+    ${window._lastImport ? `<div class="hint" style="margin-top:6px">Last import: ${esc(fmtDay(window._lastImport))}</div>` : ''}
   </div>`;
   if (!todo.length){
-    h += `<div class="empty">${TRIPS.length ? 'Nothing waiting. Reviewed trips are under Trips.' : 'No trips yet. Set up Overland and the car automation (see the setup guide), then import your drives here each week.'}</div>`;
+    h += `<div class="empty">${TRIPS.length ? 'Nothing waiting. Reviewed trips are under Trips.' : 'No trips yet. Set up Overland (see the setup guide), then import your drives here each week.'}</div>`;
   } else {
     let last = '';
     for (const t of [...todo].sort((a,b) => a.start.t.localeCompare(b.start.t))){
@@ -434,8 +458,6 @@ function renderReview(){
   }
   $('#v-review').innerHTML = h;
   $('#btnImport').onclick = () => $('#fileLog').click();
-  $('#btnStart').onclick = () => liveEvent('start');
-  $('#btnEnd').onclick = () => liveEvent('end');
   const ap = $('#btnAllP'); if (ap) ap.onclick = async () => { if (!confirm('Mark every unreviewed trip as Personal?')) return; for (const t of todo.filter(x => !x.cls)){ t.cls='P'; keepOnReview.add(t.id); await put('trips', t);} render(); };
 }
 
@@ -445,9 +467,13 @@ function renderTrips(){
   let h = `<div class="card"><div class="row">
     <select id="fMonth" class="sp"><option value="">All months</option>${months.map(m => `<option ${m===tripFilter.month?'selected':''}>${m}</option>`).join('')}</select>
     <select id="fCls" class="sp"><option value="">All</option><option value="B" ${tripFilter.cls==='B'?'selected':''}>Business</option><option value="P" ${tripFilter.cls==='P'?'selected':''}>Personal</option><option value="U" ${tripFilter.cls==='U'?'selected':''}>Not reviewed</option></select>
-    </div><button class="btn sec full" id="btnAdd">Add a trip by hand</button><div id="addBox"></div></div>`;
+    </div><button class="btn sec full" id="btnAdd">Add a missed trip by hand</button><div id="addBox"></div>
+    <div class="row" style="margin-top:8px"><button class="btn sec sp sm" id="btnStart">Start trip now</button><button class="btn sec sp sm" id="btnEnd">End trip now</button></div>
+    <div class="hint" style="margin-top:4px">Only needed if Overland was off.</div></div>`;
   h += list.length ? list.map(t => tripCard(t, {showDay:true})).join('') : `<div class="empty">No trips match.</div>`;
   $('#v-trips').innerHTML = h;
+  $('#btnStart').onclick = () => liveEvent('start');
+  $('#btnEnd').onclick = () => liveEvent('end');
   $('#fMonth').onchange = e => { tripFilter.month = e.target.value; render(); };
   $('#fCls').onchange = e => { tripFilter.cls = e.target.value; render(); };
   $('#btnAdd').onclick = () => {
@@ -542,7 +568,7 @@ function printReport(y){
 function renderSettings(){
   $('#v-settings').innerHTML = `
   <div class="card"><h2>1. Weekly import</h2>
-    <div class="hint">Overland saves each drive to <b>iCloud Drive › Overland › Trips</b>. On the Review tab tap <b>Import drives</b>, open that folder, tap <b>Select</b>, choose the new files (or all of them) and tap <b>Open</b>. Files already imported are skipped. The older Shortcuts text log (mileage-log.txt) can be imported the same way.</div></div>
+    <div class="hint">Overland saves your location to <b>iCloud Drive › Overland</b>, one file per day in year/month folders. On the Review tab tap <b>Import new drives</b>, open this month's folder, tap <b>Select</b>, choose the days since your last import (picking extra days is fine, repeats are skipped) and tap <b>Open</b>. The app finds the drives and ignores walking and time parked.</div></div>
   <div class="card"><h2>2. Named places</h2>
     <div class="hint">Name spots like Home or Office so trips read "Home → Client". Matching happens on this phone; nothing is looked up online.</div>
     ${PLACES.map(p => `<div class="row" style="margin-top:8px"><div class="sp"><b>${esc(p.name)}</b> <span class="meta">${p.defaultCls?`usually <span class="tag ${p.defaultCls}">${p.defaultCls}</span>`:''}</span></div>
@@ -554,7 +580,8 @@ function renderSettings(){
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink)"><input type="checkbox" id="sRoad" style="width:auto" ${S.useRoadLookup?'checked':''}> Look up road distance automatically</label>
     <div class="hint">Only used for trips without a GPS track. Off by default. When on, only the trip's two coordinates go to the free OpenStreetMap routing service (OSRM).</div>
     <label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:12px"><input type="checkbox" id="sNames" style="width:auto" ${S.lookupNames?'checked':''}> Look up addresses / business names</label>
-    <div class="hint">For trip ends that aren't one of your named places, the app asks OpenStreetMap (Nominatim) what's at that spot. Only the coordinates are sent, with no account or ID. Turn off to keep every lookup on the phone.</div></div>
+    <div class="hint">For trip ends that aren't one of your named places, the app asks OpenStreetMap (Nominatim) what's at that spot. Only the coordinates are sent, with no account or ID. Turn off to keep every lookup on the phone.</div>
+    <button class="btn sec full" id="bLookup">Look up addresses now</button></div>
   <div class="card"><h2>4. CRA rates (reference only)</h2>
     <div class="row"><div class="sp"><label>First km rate $</label><input id="sR1" type="number" step="0.01" value="${S.rate1}"></div>
     <div class="sp"><label>After that $</label><input id="sR2" type="number" step="0.01" value="${S.rate2}"></div>
@@ -577,6 +604,7 @@ function renderSettings(){
   $('#sRoad').onchange = async e => { S.useRoadLookup = e.target.checked; await saveSettings(); };
   $('#sNames').onchange = async e => { S.lookupNames = e.target.checked; await saveSettings(); if (S.lookupNames) lookupNames(); };
   $('#bBackup').onclick = backup;
+  $('#bLookup').onclick = async () => { if (!S.lookupNames){ toast('Turn on address lookup first'); return; } toast('Looking up addresses…'); await lookupNames(); toast('Addresses updated'); };
   $('#bRestore').onclick = () => $('#fileBackup').click();
   $('#bWipe').onclick = async () => { if (!confirm('Erase every trip, note and place on this phone? Save a backup first.')) return; if (!confirm('Really erase everything?')) return;
     for (const s of ['events','trips','notes','places','kv']) await clear(s); await loadSettings(); await reload(); render(); toast('Erased'); };
@@ -647,15 +675,19 @@ document.addEventListener('change', async ev => {
 
 $('#fileLog').onchange = async e => {
   const files = [...e.target.files]; e.target.value = ''; if (!files.length) return;
-  let made = 0, bad = 0, skipped = 0, dup = 0;
+  let made = 0, bad = 0, skipped = 0, dup = 0; const feats = [];
   for (const f of files){
     const text = await f.text();
     if (/^\s*\{/.test(text)){
-      try { const r = await importOverland(JSON.parse(text)); made += r.made; dup += r.dup; skipped += r.skipped; }
+      try { const j = JSON.parse(text); feats.push(...(j.type === 'FeatureCollection' ? (j.features || []) : (j.locations || []))); }
       catch(err){ bad++; }
     } else {
       const r1 = parseLog(text); bad += r1.bad; const r2 = await importEvents(r1.evs); made += r2.made;
     }
+  }
+  if (feats.length){ // all files together, so a drive that crosses midnight is one trip
+    const r = await importOverland({type:'FeatureCollection', features:feats}); made += r.made; dup += r.dup; skipped += r.skipped;
+    await setKV('lastImport', new Date().toISOString());
   }
   await reload(); render();
   toast(`${made} new trip${made===1?'':'s'} imported` + (dup ? `, ${dup} already imported` : '') + (skipped ? `, ${skipped} non-driving or tiny skipped` : '') + (bad ? `, ${bad} unreadable` : ''), 4500);
@@ -665,7 +697,7 @@ $('#fileBackup').onchange = async e => { const f = e.target.files[0]; e.target.v
 
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (b.dataset.v === 'review' && VIEW !== 'review') keepOnReview.clear(); VIEW = b.dataset.v; render(); window.scrollTo(0,0); });
 async function render(){
-  await reload();
+  await reload(); window._lastImport = await getKV('lastImport', null);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === VIEW));
   for (const v of ['review','trips','report','settings']) $('#v-'+v).classList.toggle('hidden', v !== VIEW);
   ({review:renderReview, trips:renderTrips, report:renderReport, settings:renderSettings})[VIEW]();
@@ -678,7 +710,9 @@ async function render(){
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
   window._test = {parseLog, importEvents};
-  render();
+  await render();
+  lookupNames(); // fills in addresses for any trip that still shows coordinates
+  window.addEventListener('online', lookupNames);
 })();
 </script>
 </body>

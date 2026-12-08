@@ -603,7 +603,9 @@ function renderSettings(){
   <div class="card"><h2>1. Sync address</h2>
     <div class="hint">The web app address of your own Google receiver, ending in <b>?key=…</b> (see the setup guide). With it set, new drives arrive each time you open the app.</div>
     <input id="sSync" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec?key=…" value="${esc(S.syncUrl || '')}">
-    <button class="btn sec full" id="bSyncNow">Save and get drives now</button></div>
+    <button class="btn sec full" id="bSyncNow">Save and get drives now</button>
+    ${S.syncUrl ? `<a class="btn full" style="margin-top:8px" href="overland://setup?url=${encodeURIComponent(S.syncUrl)}">Send this address to Overland</a>
+    <div class="hint" style="margin-top:4px">Tap, then choose <b>Open</b>. Overland saves the address straight away; check its Settings › Server URL row afterwards.</div>` : ''}</div>
   <div class="card"><h2>Import from files (optional)</h2>
     <div class="hint">Overland saves your location to <b>iCloud Drive › Overland</b>, one file per day in year/month folders. On the Review tab tap <b>Import new drives</b>, open this month's folder, tap <b>Select</b>, choose the days since your last import (picking extra days is fine, repeats are skipped) and tap <b>Open</b>. The app finds the drives and ignores walking and time parked.</div></div>
   <div class="card"><h2>2. Named places</h2>
@@ -641,7 +643,7 @@ function renderSettings(){
   $('#sRoad').onchange = async e => { S.useRoadLookup = e.target.checked; await saveSettings(); };
   $('#sNames').onchange = async e => { S.lookupNames = e.target.checked; await saveSettings(); if (S.lookupNames) lookupNames(); };
   $('#bBackup').onclick = backup;
-  $('#bSyncNow').onclick = async () => { const v = $('#sSync').value.trim(); if (v && !/^https:\/\/script\.google(usercontent)?\.com\//.test(v)){ toast("That doesn't look like a Google Apps Script address"); return; } S.syncUrl = v; await saveSettings(); if (v) syncCloud(true); else toast('Sync address removed'); };
+  $('#bSyncNow').onclick = async () => { const v = $('#sSync').value.trim(); if (v && !/^https:\/\/script\.google(usercontent)?\.com\//.test(v)){ toast("That doesn't look like a Google Apps Script address"); return; } S.syncUrl = v; await saveSettings(); render(); if (v) syncCloud(true); else toast('Sync address removed'); };
   $('#bLookup').onclick = async () => { if (!S.lookupNames){ toast('Turn on address lookup first'); return; } toast('Looking up addresses…'); await lookupNames(); toast('Addresses updated'); };
   $('#bRestore').onclick = () => $('#fileBackup').click();
   $('#bWipe').onclick = async () => { if (!confirm('Erase every trip, note and place on this phone? Save a backup first.')) return; if (!confirm('Really erase everything?')) return;

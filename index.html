@@ -603,6 +603,7 @@ function renderSettings(){
   <div class="card"><h2>1. Sync address</h2>
     <div class="hint">The web app address of your own Google receiver, ending in <b>?key=…</b> (see the setup guide). With it set, new drives arrive each time you open the app.</div>
     <input id="sSync" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec?key=…" value="${esc(S.syncUrl || '')}">
+    <button class="btn full" id="bPasteSync">Paste address and connect</button>
     <button class="btn sec full" id="bSyncNow">Save and get drives now</button>
     ${S.syncUrl ? `<a class="btn full" style="margin-top:8px" href="overland://setup?url=${encodeURIComponent(S.syncUrl)}">Send this address to Overland</a>
     <div class="hint" style="margin-top:4px">Tap, then choose <b>Open</b>. Overland saves the address straight away; check its Settings › Server URL row afterwards.</div>` : ''}</div>
@@ -643,7 +644,14 @@ function renderSettings(){
   $('#sRoad').onchange = async e => { S.useRoadLookup = e.target.checked; await saveSettings(); };
   $('#sNames').onchange = async e => { S.lookupNames = e.target.checked; await saveSettings(); if (S.lookupNames) lookupNames(); };
   $('#bBackup').onclick = backup;
-  $('#bSyncNow').onclick = async () => { const v = $('#sSync').value.trim(); if (v && !/^https:\/\/script\.google(usercontent)?\.com\//.test(v)){ toast("That doesn't look like a Google Apps Script address"); return; } S.syncUrl = v; await saveSettings(); render(); if (v) syncCloud(true); else toast('Sync address removed'); };
+  $('#bPasteSync').onclick = async () => {
+    let v = '';
+    try { v = (await navigator.clipboard.readText()).trim(); } catch(e){ toast('Tap Paste when your iPhone asks, or long-press the box and choose Paste'); return; }
+    v = (v.match(/https:\/\/script\.google(usercontent)?\.com\/\S+/) || [''])[0];
+    if (!v){ toast('The copied text isn\'t a script.google.com address. Copy the full address first.', 4500); return; }
+    S.syncUrl = v; await saveSettings(); render(); syncCloud(true);
+  };
+  $('#bSyncNow').onclick = async () => { const v = $('#sSync').value.trim(); if (v && !/^https:\/\/script\.google(usercontent)?\.com\//.test(v)){ toast("That doesn't look like a Google Apps Script address"); return; } S.syncUrl = v; await saveSettings(); render(); if (v) syncCloud(true); else toast('The Sync address box is empty. Use Paste address and connect.', 4000); };
   $('#bLookup').onclick = async () => { if (!S.lookupNames){ toast('Turn on address lookup first'); return; } toast('Looking up addresses…'); await lookupNames(); toast('Addresses updated'); };
   $('#bRestore').onclick = () => $('#fileBackup').click();
   $('#bWipe').onclick = async () => { if (!confirm('Erase every trip, note and place on this phone? Save a backup first.')) return; if (!confirm('Really erase everything?')) return;
@@ -737,6 +745,8 @@ $('#fileBackup').onchange = async e => { const f = e.target.files[0]; e.target.v
 
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (b.dataset.v === 'review' && VIEW !== 'review') keepOnReview.clear(); VIEW = b.dataset.v; render(); window.scrollTo(0,0); });
 async function render(){
+  const ae = document.activeElement;
+  if (ae && ae.tagName === 'INPUT' && ae.type !== 'file' && ae.type !== 'checkbox' && VIEW === 'settings') return; // don't wipe what you're typing
   await reload(); window._lastImport = await getKV('lastImport', null);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === VIEW));
   for (const v of ['review','trips','report','settings']) $('#v-'+v).classList.toggle('hidden', v !== VIEW);

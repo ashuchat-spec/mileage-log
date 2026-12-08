@@ -300,7 +300,7 @@ async function importOverland(json){
   const groups = new Map();
   for (const p of pts.filter(p => p.trip)){ if (!groups.has(p.trip)) groups.set(p.trip, []); groups.get(p.trip).push(p); }
   findDrives(pts.filter(p => !p.trip)).forEach((g, i) => groups.set('drive'+i, g));
-  const existing = new Map(TRIPS.map(t => [t.id, t]));
+  let known = (await all('trips')).slice();
   let made = 0, dup = 0, skipped = 0;
   for (const g of groups.values()){
     if (g.length < 2){ skipped++; continue; }
@@ -313,18 +313,49 @@ async function importOverland(json){
     const maxSpd = Math.max(0, ...g.map(p => p.spd > 0 ? p.spd : 0)) * 3.6;
     if (km < S.minKm || (!rec && maxSpd > 0 && maxSpd < 20)){ skipped++; continue; } // too short, or never reached driving speed
     const id = 'G' + first.t;
-    const old = existing.get(id);
-    if (old && (old.cls || old.end.t >= last.t)){ dup++; continue; } // already have it (a longer copy replaces an unreviewed partial one)
+    // already have this drive? (overlapping GPS trip). A reviewed one always wins; an unreviewed shorter copy is replaced.
+    const over = known.filter(t => t.kmSource === 'GPS track' && t.start.t <= last.t && t.end.t >= first.t);
+    if (over.some(t => t.cls) || over.some(t => t.start.t <= first.t && t.end.t >= last.t)){ dup++; continue; }
+    for (const t of over){ await del('trips', t.id); known = known.filter(x => x.id !== t.id); }
     // a GPS trip replaces an unreviewed estimated trip for the same drive
-    for (const t of TRIPS) if (!t.cls && t.kmSource !== 'GPS track' && t.start.t <= last.t && t.end.t >= first.t){ await del('trips', t.id); existing.delete(t.id); }
+    for (const t of known.filter(t => !t.cls && t.kmSource !== 'GPS track' && t.start.t <= last.t && t.end.t >= first.t)){ await del('trips', t.id); known = known.filter(x => x.id !== t.id); }
     const trip = {id, start:{t:first.t, lat:first.lat, lon:first.lon}, end:{t:last.t, lat:last.lat, lon:last.lon},
       km, kmSource:'GPS track', points:g.length, cls:null, purpose:'', fromName:'', toName:'', created:new Date().toISOString()};
     const dp = placeFor(trip.end);
     if (dp && dp.defaultCls) trip.suggest = dp.defaultCls;
     if (dp && dp.lastPurpose) trip.purposeSuggest = dp.lastPurpose;
-    await put('trips', trip); existing.set(id, trip); made++;
+    await put('trips', trip); known.push(trip); made++;
   }
   return {made, dup, skipped};
+}
+
+/* ---------- sync from your own Google Apps Script receiver (Overland sends points there) ---------- */
+let syncing = false;
+async function syncCloud(manual){
+  if (!S.syncUrl || syncing) { if (manual && !S.syncUrl) toast('Add your sync address under Setup first'); return; }
+  syncing = true;
+  try {
+    const since = await getKV('syncSince', '');
+    const u = new URL(S.syncUrl); if (since) u.searchParams.set('since', since);
+    const r = await fetch(u, {credentials:'omit', referrerPolicy:'no-referrer'});
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    const feats = j.features || [];
+    let res = {made:0, dup:0, skipped:0};
+    if (feats.length){
+      await reload();
+      res = await importOverland(j);
+      const newest = Math.max(...feats.map(f => +new Date(f.properties.timestamp)).filter(x => !isNaN(x)));
+      // next time, fetch again from 6 hours before the newest point so a drive in progress is completed
+      if (isFinite(newest)) await setKV('syncSince', new Date(newest - 6*3600000).toISOString());
+    }
+    await setKV('lastImport', new Date().toISOString());
+    await reload(); render();
+    if (manual || res.made) toast(res.made ? `${res.made} new drive${res.made===1?'':'s'}` : 'No new drives', 3000);
+    lookupNames();
+  } catch(e){
+    if (manual) toast('Sync failed: ' + (e.message === 'bad key' ? 'the key in your sync address is wrong' : 'check your connection and sync address'), 4500);
+  } finally { syncing = false; }
 }
 
 /* ---------- optional address / business-name lookup (OpenStreetMap Nominatim) ---------- */
@@ -441,9 +472,10 @@ function renderReview(){
   const left = TRIPS.filter(t => !t.cls).length;
   let h = `<div class="card">
     <div class="row"><div class="sp"><b>${left ? left+' trip'+(left>1?'s':'')+' to review' : 'All caught up'}</b>
-    <div class="hint">Overland records your drives automatically. Import them, then tap B (business) or P (personal) on each. 🎙 adds a voice note.</div></div></div>
-    <button class="btn full" id="btnImport">Import new drives</button>
-    ${window._lastImport ? `<div class="hint" style="margin-top:6px">Last import: ${esc(fmtDay(window._lastImport))}</div>` : ''}
+    <div class="hint">Overland records your drives automatically. Tap B (business) or P (personal) on each. 🎙 adds a voice note.</div></div></div>
+    ${S.syncUrl ? `<button class="btn full" id="btnSync">Get new drives</button>` : ''}
+    <button class="btn ${S.syncUrl ? 'sec ' : ''}full" id="btnImport">${S.syncUrl ? 'Import from a file instead' : 'Import new drives'}</button>
+    ${window._lastImport ? `<div class="hint" style="margin-top:6px">Last updated: ${esc(fmtDay(window._lastImport))} ${esc(fmtTime(window._lastImport))}</div>` : ''}
   </div>`;
   if (!todo.length){
     h += `<div class="empty">${TRIPS.length ? 'Nothing waiting. Reviewed trips are under Trips.' : 'No trips yet. Set up Overland (see the setup guide), then import your drives here each week.'}</div>`;
@@ -458,6 +490,7 @@ function renderReview(){
   }
   $('#v-review').innerHTML = h;
   $('#btnImport').onclick = () => $('#fileLog').click();
+  const bs = $('#btnSync'); if (bs) bs.onclick = () => syncCloud(true);
   const ap = $('#btnAllP'); if (ap) ap.onclick = async () => { if (!confirm('Mark every unreviewed trip as Personal?')) return; for (const t of todo.filter(x => !x.cls)){ t.cls='P'; keepOnReview.add(t.id); await put('trips', t);} render(); };
 }
 
@@ -567,7 +600,11 @@ function printReport(y){
 
 function renderSettings(){
   $('#v-settings').innerHTML = `
-  <div class="card"><h2>1. Weekly import</h2>
+  <div class="card"><h2>1. Sync address</h2>
+    <div class="hint">The web app address of your own Google receiver, ending in <b>?key=…</b> (see the setup guide). With it set, new drives arrive each time you open the app.</div>
+    <input id="sSync" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec?key=…" value="${esc(S.syncUrl || '')}">
+    <button class="btn sec full" id="bSyncNow">Save and get drives now</button></div>
+  <div class="card"><h2>Import from files (optional)</h2>
     <div class="hint">Overland saves your location to <b>iCloud Drive › Overland</b>, one file per day in year/month folders. On the Review tab tap <b>Import new drives</b>, open this month's folder, tap <b>Select</b>, choose the days since your last import (picking extra days is fine, repeats are skipped) and tap <b>Open</b>. The app finds the drives and ignores walking and time parked.</div></div>
   <div class="card"><h2>2. Named places</h2>
     <div class="hint">Name spots like Home or Office so trips read "Home → Client". Matching happens on this phone; nothing is looked up online.</div>
@@ -604,6 +641,7 @@ function renderSettings(){
   $('#sRoad').onchange = async e => { S.useRoadLookup = e.target.checked; await saveSettings(); };
   $('#sNames').onchange = async e => { S.lookupNames = e.target.checked; await saveSettings(); if (S.lookupNames) lookupNames(); };
   $('#bBackup').onclick = backup;
+  $('#bSyncNow').onclick = async () => { const v = $('#sSync').value.trim(); if (v && !/^https:\/\/script\.google(usercontent)?\.com\//.test(v)){ toast("That doesn't look like a Google Apps Script address"); return; } S.syncUrl = v; await saveSettings(); if (v) syncCloud(true); else toast('Sync address removed'); };
   $('#bLookup').onclick = async () => { if (!S.lookupNames){ toast('Turn on address lookup first'); return; } toast('Looking up addresses…'); await lookupNames(); toast('Addresses updated'); };
   $('#bRestore').onclick = () => $('#fileBackup').click();
   $('#bWipe').onclick = async () => { if (!confirm('Erase every trip, note and place on this phone? Save a backup first.')) return; if (!confirm('Really erase everything?')) return;
@@ -711,6 +749,7 @@ async function render(){
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
   window._test = {parseLog, importEvents};
   await render();
+  await syncCloud(false); // pull new drives from your Google receiver, if set up
   lookupNames(); // fills in addresses for any trip that still shows coordinates
   window.addEventListener('online', lookupNames);
 })();

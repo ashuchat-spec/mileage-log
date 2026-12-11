@@ -348,10 +348,12 @@ async function syncCloud(manual){
       const newest = Math.max(...feats.map(f => +new Date(f.properties.timestamp)).filter(x => !isNaN(x)));
       // next time, fetch again from 6 hours before the newest point so a drive in progress is completed
       if (isFinite(newest)) await setKV('syncSince', new Date(newest - 6*3600000).toISOString());
+      if (isFinite(newest) && newest > Date.UTC(2026,0,1)) await setKV('lastPoint', new Date(newest).toISOString()); // newest location Overland has delivered
     }
     await setKV('lastImport', new Date().toISOString());
     await reload(); render();
-    if (manual || res.made) toast(res.made ? `${res.made} new drive${res.made===1?'':'s'}` : 'No new drives', 3000);
+    const lp = await getKV('lastPoint', null);
+    if (manual || res.made) toast(res.made ? `${res.made} new drive${res.made===1?'':'s'} added` : (lp ? 'Checked: no new drives since your last check' : 'Checked: nothing has arrived from Overland yet'), 3500);
     lookupNames();
   } catch(e){
     if (manual) toast('Sync failed: ' + (e.message === 'bad key' ? 'the key in your sync address is wrong' : 'check your connection and sync address'), 4500);
@@ -473,9 +475,9 @@ function renderReview(){
   let h = `<div class="card">
     <div class="row"><div class="sp"><b>${left ? left+' trip'+(left>1?'s':'')+' to review' : 'All caught up'}</b>
     <div class="hint">Overland records your drives automatically. Tap B (business) or P (personal) on each. 🎙 adds a voice note.</div></div></div>
-    ${S.syncUrl ? `<button class="btn full" id="btnSync">Get new drives</button>` : ''}
-    <button class="btn ${S.syncUrl ? 'sec ' : ''}full" id="btnImport">${S.syncUrl ? 'Import from a file instead' : 'Import new drives'}</button>
-    ${window._lastImport ? `<div class="hint" style="margin-top:6px">Last updated: ${esc(fmtDay(window._lastImport))} ${esc(fmtTime(window._lastImport))}</div>` : ''}
+    ${S.syncUrl ? `<button class="btn full" id="btnSync">Check for new drives</button>
+    <div class="hint" style="margin-top:6px">${window._lastPoint ? `Last location received from Overland: <b>${esc(fmtDay(window._lastPoint))} ${esc(fmtTime(window._lastPoint))}</b>` : `<b>Nothing received from Overland yet.</b> Open Overland and check that tracking is on.`}</div>`
+    : `<button class="btn full" id="btnImport">Connect to Overland (Setup)</button>`}
   </div>`;
   if (!todo.length){
     h += `<div class="empty">${TRIPS.length ? 'Nothing waiting. Reviewed trips are under Trips.' : 'No trips yet. Set up Overland (see the setup guide), then import your drives here each week.'}</div>`;
@@ -489,7 +491,7 @@ function renderReview(){
     if (left) h += `<button class="btn sec full" id="btnAllP">Mark all remaining as Personal</button>`;
   }
   $('#v-review').innerHTML = h;
-  $('#btnImport').onclick = () => $('#fileLog').click();
+  const bi = $('#btnImport'); if (bi) bi.onclick = () => { VIEW = 'settings'; render(); };
   const bs = $('#btnSync'); if (bs) bs.onclick = () => syncCloud(true);
   const ap = $('#btnAllP'); if (ap) ap.onclick = async () => { if (!confirm('Mark every unreviewed trip as Personal?')) return; for (const t of todo.filter(x => !x.cls)){ t.cls='P'; keepOnReview.add(t.id); await put('trips', t);} render(); };
 }
@@ -607,8 +609,9 @@ function renderSettings(){
     <button class="btn sec full" id="bSyncNow">Save and get drives now</button>
     ${S.syncUrl ? `<a class="btn full" style="margin-top:8px" href="overland://setup?url=${encodeURIComponent(S.syncUrl)}">Send this address to Overland</a>
     <div class="hint" style="margin-top:4px">Tap, then choose <b>Open</b>. Overland saves the address straight away; check its Settings › Server URL row afterwards.</div>` : ''}</div>
-  <div class="card"><h2>Import from files (optional)</h2>
-    <div class="hint">Overland saves your location to <b>iCloud Drive › Overland</b>, one file per day in year/month folders. On the Review tab tap <b>Import new drives</b>, open this month's folder, tap <b>Select</b>, choose the days since your last import (picking extra days is fine, repeats are skipped) and tap <b>Open</b>. The app finds the drives and ignores walking and time parked.</div></div>
+  <div class="card"><h2>Import from a file (rarely needed)</h2>
+    <div class="hint">Not part of the normal routine. Only for a GPS file (.geojson) saved by another app or a future Overland version. You can ignore this.</div>
+    <button class="btn sec full" id="bFile">Choose a file</button></div>
   <div class="card"><h2>2. Named places</h2>
     <div class="hint">Name spots like Home or Office so trips read "Home → Client". Matching happens on this phone; nothing is looked up online.</div>
     ${PLACES.map(p => `<div class="row" style="margin-top:8px"><div class="sp"><b>${esc(p.name)}</b> <span class="meta">${p.defaultCls?`usually <span class="tag ${p.defaultCls}">${p.defaultCls}</span>`:''}</span></div>
@@ -644,6 +647,7 @@ function renderSettings(){
   $('#sRoad').onchange = async e => { S.useRoadLookup = e.target.checked; await saveSettings(); };
   $('#sNames').onchange = async e => { S.lookupNames = e.target.checked; await saveSettings(); if (S.lookupNames) lookupNames(); };
   $('#bBackup').onclick = backup;
+  $('#bFile').onclick = () => $('#fileLog').click();
   $('#bPasteSync').onclick = async () => {
     let v = '';
     try { v = (await navigator.clipboard.readText()).trim(); } catch(e){ toast('Tap Paste when your iPhone asks, or long-press the box and choose Paste'); return; }
@@ -747,7 +751,7 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (b.d
 async function render(){
   const ae = document.activeElement;
   if (ae && ae.tagName === 'INPUT' && ae.type !== 'file' && ae.type !== 'checkbox' && VIEW === 'settings') return; // don't wipe what you're typing
-  await reload(); window._lastImport = await getKV('lastImport', null);
+  await reload(); window._lastImport = await getKV('lastImport', null); window._lastPoint = await getKV('lastPoint', null);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === VIEW));
   for (const v of ['review','trips','report','settings']) $('#v-'+v).classList.toggle('hidden', v !== VIEW);
   ({review:renderReview, trips:renderTrips, report:renderReport, settings:renderSettings})[VIEW]();

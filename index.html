@@ -514,19 +514,66 @@ function renderTrips(){
   $('#btnAdd').onclick = () => {
     const now = new Date(); const local = new Date(now - now.getTimezoneOffset()*60000).toISOString().slice(0,16);
     $('#addBox').innerHTML = `<label>Date and start time</label><input type="datetime-local" id="aT" value="${local}">
-      <label>From</label><input id="aF" list="plist"><label>To</label><input id="aTo" list="plist">
+      <label>Start address or place</label><input id="aF" list="plist" placeholder="e.g. Home, or 4700 Kingsway, Burnaby">
+      <label>Destination address or place</label><input id="aTo" list="plist" placeholder="e.g. UBC, Vancouver">
       <datalist id="plist">${PLACES.map(p => `<option value="${esc(p.name)}">`).join('')}</datalist>
+      <label style="display:flex;gap:8px;align-items:center;color:var(--ink);margin-top:10px"><input type="checkbox" id="aRT" style="width:auto"> Round trip (there and back)</label>
+      <button class="btn sec full" id="aCalc">Work out the km</button>
+      <div class="hint" id="aMsg" style="margin-top:4px">Uses free OpenStreetMap services; only the two addresses are sent.</div>
       <label>Kilometres</label><input id="aK" type="number" inputmode="decimal" step="0.1">
       <label>Business purpose (leave blank if personal)</label><input id="aP">
       <div class="row" style="margin-top:8px"><button class="btn sp" id="aB">Save as B</button><button class="btn sec sp" id="aPer">Save as P</button></div>`;
+    let found = null; // {a, b, oneWayKm}
+    const calc = async () => {
+      const f = $('#aF').value.trim(), to = $('#aTo').value.trim();
+      if (!f || !to){ $('#aMsg').textContent = 'Enter both a start and a destination.'; return null; }
+      $('#aMsg').textContent = 'Looking up…';
+      try {
+        const a = await geocode(f), b = await geocode(to);
+        if (!a){ $('#aMsg').textContent = `Couldn't find "${f}". Try adding the city.`; return null; }
+        if (!b){ $('#aMsg').textContent = `Couldn't find "${to}". Try adding the city.`; return null; }
+        const km = await routeKm(a, b);
+        found = {a, b, oneWayKm: km};
+        const total = km * ($('#aRT').checked ? 2 : 1);
+        $('#aK').value = (Math.round(total*10)/10).toFixed(1);
+        $('#aMsg').textContent = `${a.label} → ${b.label}: ${fmtKm(km)} km by road${$('#aRT').checked ? ', doubled for the round trip' : ''}.`;
+        return found;
+      } catch(e){ $('#aMsg').textContent = 'Lookup failed (offline?). You can type the km yourself.'; return null; }
+    };
+    $('#aCalc').onclick = calc;
+    $('#aRT').onchange = () => { if (found) $('#aK').value = (Math.round(found.oneWayKm * ($('#aRT').checked ? 2 : 1) * 10)/10).toFixed(1); };
     const save = async cls => {
-      const t = new Date($('#aT').value); const km = parseNum($('#aK').value);
-      if (isNaN(t) || km == null){ toast('Enter a date and kilometres'); return; }
-      await put('trips', {id:'M'+uid(), start:{t:t.toISOString(), lat:null, lon:null}, end:{t:t.toISOString(), lat:null, lon:null}, km, kmSource:'manual', cls, purpose:$('#aP').value.trim(), fromName:$('#aF').value.trim(), toName:$('#aTo').value.trim()});
+      const t = new Date($('#aT').value);
+      if (isNaN(t)){ toast('Enter a date and time'); return; }
+      if (parseNum($('#aK').value) == null) await calc();
+      const km = parseNum($('#aK').value);
+      if (km == null){ toast('Enter the kilometres, or a start and destination to work them out'); return; }
+      const rt = $('#aRT').checked, a = found && found.a, b = found && found.b;
+      await put('trips', {id:'M'+uid(), start:{t:t.toISOString(), lat:a ? a.lat : null, lon:a ? a.lon : null, auto:a ? a.label : undefined},
+        end:{t:t.toISOString(), lat:b ? b.lat : null, lon:b ? b.lon : null, auto:b ? b.label : undefined},
+        km, kmSource: found && Math.abs(km - found.oneWayKm*(rt?2:1)) < 0.05 ? (rt ? 'road route, round trip' : 'road route') : 'manual',
+        cls, purpose:$('#aP').value.trim(), fromName:$('#aF').value.trim(), toName:$('#aTo').value.trim() + (rt ? ' (and back)' : '')});
       toast('Trip added'); await reload(); render();
     };
     $('#aB').onclick = () => save('B'); $('#aPer').onclick = () => save('P');
   };
+}
+
+/* Find an address or a named place. Your named places are matched on the phone; anything else goes to OpenStreetMap. */
+async function geocode(q){
+  const p = PLACES.find(x => x.name.toLowerCase() === q.toLowerCase());
+  if (p) return {lat:p.lat, lon:p.lon, label:p.name};
+  const u = `https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&countrycodes=ca&viewbox=-123.6,49.6,-121.8,48.9&q=${encodeURIComponent(q)}`;
+  const j = await (await fetch(u, {credentials:'omit', referrerPolicy:'origin'})).json();
+  if (!j[0]) return null;
+  const parts = String(j[0].display_name).split(', ');
+  return {lat:+j[0].lat, lon:+j[0].lon, label: parts.slice(0, 3).join(', ')};
+}
+async function routeKm(a, b){
+  const r = await fetch(`https://router.project-osrm.org/route/v1/driving/${a.lon},${a.lat};${b.lon},${b.lat}?overview=false`, {credentials:'omit', referrerPolicy:'no-referrer'});
+  const j = await r.json();
+  if (!j.routes || !j.routes[0]) throw new Error('no route');
+  return j.routes[0].distance / 1000;
 }
 
 function yearTrips(y){ return TRIPS.filter(t => t.start.t.startsWith(String(y))); }

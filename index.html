@@ -281,13 +281,17 @@ function findDrives(pts){
   if (cur) drives.push(cur);
   const out = [];
   for (const d of drives){
-    let s0 = d.start, e0 = d.end;
-    if (s0 > 0 && haversineKm(good[s0-1], good[s0]) < 2) s0--;                         // parked spot before
-    if (e0 < good.length-1 && haversineKm(good[e0], good[e0+1]) < 2 && good[e0+1].ms - good[e0].ms < 30*60000) e0++; // where it stopped
-    const seg = good.slice(s0, e0+1);
+    const seg = good.slice(d.start, d.end+1);
     const top = Math.max(...v.slice(d.start, d.end+1));
     const drove = seg.some(isDriving) || top >= 9; // 9 m/s = 32 km/h: rules out walks, runs and most bike rides
-    if (seg.length >= 2 && drove) out.push(seg);
+    if (seg.length < 2 || !drove) continue;
+    // Where the car was parked: borrow the location (not the time) of a still point just before/after,
+    // so the trip starts and ends at the right address without overlapping the trip before or after.
+    const prev = good[d.start-1], next = good[d.end+1];
+    const near = (a, b) => a && !moving[good.indexOf(a)] && haversineKm(a, b) < 0.4;
+    if (near(prev, seg[0])) seg.unshift({...prev, t:seg[0].t, ms:seg[0].ms - 1});
+    if (near(next, seg[seg.length-1])) seg.push({...next, t:seg[seg.length-1].t, ms:seg[seg.length-1].ms + 1});
+    out.push(seg);
   }
   return out;
 }
@@ -314,11 +318,11 @@ async function importOverland(json){
     if (km < S.minKm || (!rec && maxSpd > 0 && maxSpd < 20)){ skipped++; continue; } // too short, or never reached driving speed
     const id = 'G' + first.t;
     // already have this drive? (overlapping GPS trip). A reviewed one always wins; an unreviewed shorter copy is replaced.
-    const over = known.filter(t => t.kmSource === 'GPS track' && t.start.t <= last.t && t.end.t >= first.t);
+    const over = known.filter(t => t.kmSource === 'GPS track' && t.start.t < last.t && t.end.t > first.t);
     if (over.some(t => t.cls) || over.some(t => t.start.t <= first.t && t.end.t >= last.t)){ dup++; continue; }
     for (const t of over){ await del('trips', t.id); known = known.filter(x => x.id !== t.id); }
     // a GPS trip replaces an unreviewed estimated trip for the same drive
-    for (const t of known.filter(t => !t.cls && t.kmSource !== 'GPS track' && t.start.t <= last.t && t.end.t >= first.t)){ await del('trips', t.id); known = known.filter(x => x.id !== t.id); }
+    for (const t of known.filter(t => !t.cls && t.kmSource !== 'GPS track' && t.start.t < last.t && t.end.t > first.t)){ await del('trips', t.id); known = known.filter(x => x.id !== t.id); }
     const trip = {id, start:{t:first.t, lat:first.lat, lon:first.lon}, end:{t:last.t, lat:last.lat, lon:last.lon},
       km, kmSource:'GPS track', points:g.length, cls:null, purpose:'', fromName:'', toName:'', created:new Date().toISOString()};
     const dp = placeFor(trip.end);
@@ -351,11 +355,14 @@ async function syncCloud(manual){
       if (isFinite(newest) && newest > Date.UTC(2026,0,1)) await setKV('lastPoint', new Date(newest).toISOString()); // newest location Overland has delivered
     }
     await setKV('lastImport', new Date().toISOString());
+    await setKV('syncStatus', {when:new Date().toISOString(), ok:true});
     await reload(); render();
     const lp = await getKV('lastPoint', null);
     if (manual || res.made) toast(res.made ? `${res.made} new drive${res.made===1?'':'s'} added` : (lp ? 'Checked: no new drives since your last check' : 'Checked: nothing has arrived from Overland yet'), 3500);
     lookupNames();
   } catch(e){
+    await setKV('syncStatus', {when:new Date().toISOString(), ok:false, msg: e.message === 'bad key' ? 'the key in your sync address is wrong' : 'could not reach your Google receiver'});
+    render();
     if (manual) toast('Sync failed: ' + (e.message === 'bad key' ? 'the key in your sync address is wrong' : 'check your connection and sync address'), 4500);
   } finally { syncing = false; }
 }
@@ -476,7 +483,8 @@ function renderReview(){
     <div class="row"><div class="sp"><b>${left ? left+' trip'+(left>1?'s':'')+' to review' : 'All caught up'}</b>
     <div class="hint">Overland records your drives automatically. Tap B (business) or P (personal) on each. 🎙 adds a voice note.</div></div></div>
     ${S.syncUrl ? `<button class="btn full" id="btnSync">Check for new drives</button>
-    <div class="hint" style="margin-top:6px">${window._lastPoint ? `Last location received from Overland: <b>${esc(fmtDay(window._lastPoint))} ${esc(fmtTime(window._lastPoint))}</b>` : `<b>Nothing received from Overland yet.</b> Open Overland and check that tracking is on.`}</div>`
+    ${window._syncStatus && !window._syncStatus.ok ? `<div class="hint" style="margin-top:6px;color:var(--red)">Last check ${esc(fmtTime(window._syncStatus.when))} failed: ${esc(window._syncStatus.msg)}. Tap Check for new drives to retry.</div>` : ''}
+    <div class="hint" style="margin-top:6px">${window._syncStatus && window._syncStatus.ok ? `Last checked ${esc(fmtDay(window._syncStatus.when))} ${esc(fmtTime(window._syncStatus.when))}. ` : ''}${window._lastPoint ? `Last location received from Overland: <b>${esc(fmtDay(window._lastPoint))} ${esc(fmtTime(window._lastPoint))}</b>` : `<b>Nothing received from Overland yet.</b> Open Overland and check that tracking is on.`}</div>`
     : `<button class="btn full" id="btnImport">Connect to Overland (Setup)</button>`}
   </div>`;
   if (!todo.length){
@@ -798,11 +806,11 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => { if (b.d
 async function render(){
   const ae = document.activeElement;
   if (ae && ae.tagName === 'INPUT' && ae.type !== 'file' && ae.type !== 'checkbox' && VIEW === 'settings') return; // don't wipe what you're typing
-  await reload(); window._lastImport = await getKV('lastImport', null); window._lastPoint = await getKV('lastPoint', null);
+  await reload(); window._lastImport = await getKV('lastImport', null); window._lastPoint = await getKV('lastPoint', null); window._syncStatus = await getKV('syncStatus', null);
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.v === VIEW));
   for (const v of ['review','trips','report','settings']) $('#v-'+v).classList.toggle('hidden', v !== VIEW);
   ({review:renderReview, trips:renderTrips, report:renderReport, settings:renderSettings})[VIEW]();
-  const open = (await all('events')).filter(e => !e.used && e.type === 'start').sort((a,b)=>b.t.localeCompare(a.t))[0];
+  const open = (await all('events')).filter(e => !e.used && e.type === 'start' && Date.now() - new Date(e.t) < 6*3600000).sort((a,b)=>b.t.localeCompare(a.t))[0]; // a Start trip now older than 6 hours was forgotten; ignore it
   $('#hdrSub').textContent = open ? 'Trip in progress since '+fmtTime(open.t) : 'Your trips stay on this phone';
 }
 
@@ -815,6 +823,7 @@ async function render(){
   await syncCloud(false); // pull new drives from your Google receiver, if set up
   lookupNames(); // fills in addresses for any trip that still shows coordinates
   window.addEventListener('online', lookupNames);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncCloud(false); });
 })();
 </script>
 </body>
